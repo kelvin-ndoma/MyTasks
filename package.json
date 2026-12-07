@@ -6,11 +6,19 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "e2e": "playwright test",
+    "owner:create": "tsx --conditions=react-server scripts/create-owner.ts",
+    "seed:demo": "tsx --conditions=react-server scripts/seed-demo.ts",
+    "tax:sync": "tsx --conditions=react-server scripts/sync-tax-rules.ts",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run build",
+    "db:dev": "tsx scripts/dev-mongo.ts",
+    "db:indexes": "tsx --conditions=react-server scripts/db-indexes.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1185.0",
-    "@aws-sdk/s3-request-presigner": "^3.1185.0",
     "@base-ui/react": "^1.9.0",
     "@date-fns/tz": "^1.5.0",
     "@dnd-kit/core": "^6.3.1",
@@ -49,6 +57,7 @@
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5",
+    "vite": "^8.4.1",
     "vitest": "^5.1.2"
   }
 }

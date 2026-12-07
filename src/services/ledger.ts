@@ -197,7 +197,7 @@ export async function voidExpense(ownerId: string, id: string, reason: string) {
   const e = await Expense.findOneAndUpdate(
     { _id: toId(id), ownerId, status: "active" },
     { $set: { status: "void", voidedAt: new Date(), voidReason: why } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!e) throw new AppError("Expense not found or already void", "not_found");
   await audit(ownerId, "expense", e._id, "void", { summary: why });
@@ -354,7 +354,7 @@ export async function reverseSalary(ownerId: string, id: string, reason: string)
   const s = await SalaryRecord.findOneAndUpdate(
     { _id: toId(id), ownerId, status: "active" },
     { $set: { status: "reversed", reversedAt: new Date(), reversalReason: why } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!s) throw new AppError("Salary record not found", "not_found");
   await audit(ownerId, "salary", s._id, "reverse", { summary: why });
@@ -410,7 +410,7 @@ export async function voidTransfer(ownerId: string, id: string) {
   const t = await Transfer.findOneAndUpdate(
     { _id: toId(id), ownerId, status: "active" },
     { $set: { status: "void", voidedAt: new Date() } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!t) throw new AppError("Transfer not found", "not_found");
   await audit(ownerId, "transfer", t._id, "void");
@@ -455,7 +455,7 @@ export async function createOtherIncome(ownerId: string, input: unknown) {
 export async function reviewOtherIncome(ownerId: string, id: string, treatment: "needs_review" | "included" | "excluded") {
   const t = parse(z.enum(["needs_review", "included", "excluded"]), treatment);
   await db();
-  const o = await OtherIncome.findOneAndUpdate({ _id: toId(id), ownerId }, { $set: { taxTreatment: t } }, { new: true }).lean();
+  const o = await OtherIncome.findOneAndUpdate({ _id: toId(id), ownerId }, { $set: { taxTreatment: t } }, { returnDocument: "after" }).lean();
   if (!o) throw new AppError("Record not found", "not_found");
   await audit(ownerId, "other_income", o._id, "tax_review", { after: { taxTreatment: t } });
   return o;
@@ -463,7 +463,7 @@ export async function reviewOtherIncome(ownerId: string, id: string, treatment: 
 
 export async function voidOtherIncome(ownerId: string, id: string) {
   await db();
-  const o = await OtherIncome.findOneAndUpdate({ _id: toId(id), ownerId, status: "active" }, { $set: { status: "void" } }, { new: true }).lean();
+  const o = await OtherIncome.findOneAndUpdate({ _id: toId(id), ownerId, status: "active" }, { $set: { status: "void" } }, { returnDocument: "after" }).lean();
   if (!o) throw new AppError("Record not found", "not_found");
   await audit(ownerId, "other_income", o._id, "void");
   return o;

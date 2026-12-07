@@ -3,15 +3,15 @@ import { CURRENCIES } from "@/lib/money";
 import { isDateOnly } from "@/lib/dates";
 
 /** Integer minor units (e.g. cents). */
-export const minor = (required = true, min: number | undefined = 0) => ({
+export const minor = <R extends boolean = true>(required: R = true as R, min: number | undefined = 0) => ({
   type: Number,
   required,
   ...(min !== undefined ? { min } : {}),
-  validate: { validator: Number.isSafeInteger, message: "Money must be stored as integer minor units" },
+  validate: { validator: (v: unknown) => v == null || Number.isSafeInteger(v), message: "Money must be stored as integer minor units" },
 });
 
 /** Date-only business date "YYYY-MM-DD". */
-export const dateOnly = (required = true) => ({
+export const dateOnly = <R extends boolean = true>(required: R = true as R) => ({
   type: String,
   required,
   validate: {
@@ -41,9 +41,12 @@ export const fxSchema = new Schema(
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function model<S extends Schema<any>>(name: string, schema: S) {
   return (mongoose.models[name] ?? mongoose.model(name, schema)) as unknown as mongoose.Model<
-    mongoose.InferSchemaType<S>
+    Nullish<mongoose.InferSchemaType<S>>
   >;
 }
+
+/** Optional schema paths may hold null in MongoDB; reflect that in types. */
+export type Nullish<T> = { [K in keyof T]: undefined extends T[K] ? T[K] | null : T[K] };
 
 export type Doc<S> = S & { _id: mongoose.Types.ObjectId; createdAt: Date; updatedAt: Date };
 

@@ -74,7 +74,7 @@ export async function updateClient(ownerId: string, id: string, input: unknown) 
   await db();
   const before = await Client.findOne({ _id: toId(id), ownerId }).lean();
   if (!before) throw new AppError("Client not found", "not_found");
-  const after = await Client.findOneAndUpdate({ _id: before._id, ownerId }, { $set: data }, { new: true }).lean();
+  const after = await Client.findOneAndUpdate({ _id: before._id, ownerId }, { $set: data }, { returnDocument: "after" }).lean();
   await audit(ownerId, "client", before._id, "update", { before, after });
   return after!;
 }
@@ -84,7 +84,7 @@ export async function setClientArchived(ownerId: string, id: string, archived: b
   const res = await Client.findOneAndUpdate(
     { _id: toId(id), ownerId },
     { $set: { archivedAt: archived ? new Date() : null } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!res) throw new AppError("Client not found", "not_found");
   await audit(ownerId, "client", res._id, archived ? "archive" : "unarchive");
@@ -147,7 +147,7 @@ export async function updateProject(ownerId: string, id: string, input: unknown)
   const after = await Project.findOneAndUpdate(
     { _id: before._id, ownerId },
     { $set: { ...data, clientId, budgetMinor: budget } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   await audit(ownerId, "project", before._id, "update", { before, after });
   return after!;
@@ -158,7 +158,7 @@ export async function setProjectArchived(ownerId: string, id: string, archived: 
   const res = await Project.findOneAndUpdate(
     { _id: toId(id), ownerId },
     { $set: { archivedAt: archived ? new Date() : null } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!res) throw new AppError("Project not found", "not_found");
   await audit(ownerId, "project", res._id, archived ? "archive" : "unarchive");
@@ -179,7 +179,7 @@ export async function addMilestone(ownerId: string, projectId: string, input: un
   const res = await Project.findOneAndUpdate(
     { _id: toId(projectId), ownerId },
     { $push: { milestones: { ...data, amountMinor: amount, status: "pending" } } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!res) throw new AppError("Project not found", "not_found");
   await audit(ownerId, "project", res._id, "milestone.add", { summary: data.title });
@@ -205,7 +205,7 @@ export async function setMilestoneStatus(
         "milestones.$.completedAt": status === "completed" ? new Date() : null,
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!res) throw new AppError("Milestone not found", "not_found");
   await audit(ownerId, "project", res._id, `milestone.${status}`, { summary: milestoneId });

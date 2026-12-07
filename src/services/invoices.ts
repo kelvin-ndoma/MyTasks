@@ -196,7 +196,7 @@ export async function updateDraftInvoice(ownerId: string, id: string, input: unk
         notes: data.notes,
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!after) throw new AppError("Invoice changed meanwhile — reload", "conflict");
   await audit(ownerId, "invoice", before._id, "update_draft", { before, after });
@@ -225,11 +225,11 @@ export async function deleteDraftInvoice(ownerId: string, id: string) {
 }
 
 /** Next sequential number for the year, e.g. CD-2026-0007. Atomic. */
-async function nextInvoiceNumber(ownerId: string, year: number, session: mongoose.ClientSession) {
+export async function nextInvoiceNumber(ownerId: string, year: number, session: mongoose.ClientSession) {
   const c = await Counter.findOneAndUpdate(
     { _id: `${ownerId}:invoice:${year}` },
     { $inc: { seq: 1 } },
-    { upsert: true, new: true, session },
+    { upsert: true, returnDocument: "after", session },
   ).lean();
   return `CD-${year}-${String(c!.seq).padStart(4, "0")}`;
 }
@@ -307,7 +307,7 @@ export async function updateEtims(ownerId: string, id: string, input: unknown) {
         ...(data.attachmentId ? { "etims.attachmentId": toId(data.attachmentId) } : {}),
       },
     },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!inv) throw new AppError("Invoice not found", "not_found");
   await audit(ownerId, "invoice", inv._id, "etims_update", { after: data });

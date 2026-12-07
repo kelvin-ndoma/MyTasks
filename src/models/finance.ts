@@ -83,6 +83,8 @@ const recurringInvoiceRuleSchema = new Schema(
     currency,
     lineItems: { type: [lineItemSchema], default: [] },
     issueDay: { type: Number, min: 1, max: 31, default: 1 },
+    /** Twice-a-month rules: the second issue day (null = monthly). */
+    secondIssueDay: { type: Number, min: 1, max: 31, default: null },
     dueInDays: { type: Number, min: 0, max: 120, default: 14 },
     startMonth: { type: String, required: true, match: /^\d{4}-\d{2}$/ },
     endMonth: { type: String, default: null, match: /^\d{4}-\d{2}$/ },

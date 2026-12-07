@@ -71,7 +71,7 @@ export async function createRecurringTaskRule(ownerId: string, input: unknown) {
 
 export async function setRecurringTaskRuleActive(ownerId: string, id: string, active: boolean) {
   await db();
-  const r = await RecurringTaskRule.findOneAndUpdate({ _id: toId(id), ownerId }, { $set: { active } }, { new: true }).lean();
+  const r = await RecurringTaskRule.findOneAndUpdate({ _id: toId(id), ownerId }, { $set: { active } }, { returnDocument: "after" }).lean();
   if (!r) throw new AppError("Rule not found", "not_found");
   return r;
 }
@@ -136,7 +136,12 @@ export const recurringInvoiceInput = z.object({
   currency: z.enum(CURRENCIES),
   description: z.string().trim().min(1, "Line description is required").max(500),
   amount: z.union([z.string(), z.number()]),
+  schedule: z.enum(["monthly", "twice_monthly"]).default("monthly"),
   issueDay: z.coerce.number().int().min(1).max(31).default(1),
+  secondIssueDay: z
+    .union([z.literal(""), z.coerce.number().int().min(1).max(31)])
+    .optional()
+    .transform((v) => (v === "" || v === undefined ? null : v)),
   dueInDays: z.coerce.number().int().min(0).max(120).default(14),
   startMonth: z.string().regex(/^\d{4}-\d{2}$/, "Start month is required"),
   endMonth: z
@@ -156,6 +161,13 @@ export async function createRecurringInvoiceRule(ownerId: string, input: unknown
     throw new AppError((e as Error).message);
   }
   if (unit <= 0) throw new AppError("Amount must be greater than zero");
+  let secondIssueDay: number | null = null;
+  if (d.schedule === "twice_monthly") {
+    if (d.secondIssueDay === null) throw new AppError("Choose the second issue day");
+    if (d.secondIssueDay === d.issueDay) throw new AppError("The two issue days must be different");
+    secondIssueDay = d.secondIssueDay;
+  }
+  const [firstDay, secondDay] = secondIssueDay === null ? [d.issueDay, null] : [Math.min(d.issueDay, secondIssueDay), Math.max(d.issueDay, secondIssueDay)];
   await db();
   if (!(await Client.exists({ _id: toId(d.clientId), ownerId }))) throw new AppError("Client not found", "not_found");
   const [r] = await RecurringInvoiceRule.create([
@@ -166,7 +178,8 @@ export async function createRecurringInvoiceRule(ownerId: string, input: unknown
       name: d.name,
       currency: d.currency,
       lineItems: [{ description: d.description, quantity: "1", unitMinor: unit, amountMinor: lineTotal(unit, "1") }],
-      issueDay: d.issueDay,
+      issueDay: firstDay,
+      secondIssueDay: secondDay,
       dueInDays: d.dueInDays,
       startMonth: d.startMonth,
       endMonth: d.endMonth,
@@ -179,7 +192,7 @@ export async function createRecurringInvoiceRule(ownerId: string, input: unknown
 
 export async function setRecurringInvoiceRuleActive(ownerId: string, id: string, active: boolean) {
   await db();
-  const r = await RecurringInvoiceRule.findOneAndUpdate({ _id: toId(id), ownerId }, { $set: { active } }, { new: true }).lean();
+  const r = await RecurringInvoiceRule.findOneAndUpdate({ _id: toId(id), ownerId }, { $set: { active } }, { returnDocument: "after" }).lean();
   if (!r) throw new AppError("Rule not found", "not_found");
   return r;
 }
@@ -199,10 +212,23 @@ function monthsBetween(start: string, end: string): string[] {
   return out;
 }
 
+/** Occurrences of a rule in one month: [periodKey, issueDate, label suffix]. */
+export function invoiceOccurrences(period: string, issueDay: number, secondIssueDay: number | null): { key: string; issueDate: string; suffix: string }[] {
+  const [y, m] = period.split("-").map(Number);
+  const dim = daysInMonth(y, m);
+  const at = (day: number) => `${period}-${String(Math.min(day, dim)).padStart(2, "0")}`;
+  // Monthly rules keep the plain "YYYY-MM" key so existing drafts are recognised.
+  if (secondIssueDay === null) return [{ key: period, issueDate: at(issueDay), suffix: period }];
+  const days = [issueDay, secondIssueDay].sort((a, b) => a - b);
+  return days.map((day, i) => ({ key: at(day), issueDate: at(day), suffix: `${period} (${i + 1} of 2)` }));
+}
+
 /**
- * Create one draft per rule per billing month (up to the current Nairobi
- * month). Drafts wait for review; they are never auto-issued. The unique index
- * on (ownerId, recurrence.ruleId, recurrence.periodKey) makes retries safe.
+ * Create invoice drafts from recurring rules. Monthly rules: one draft per
+ * month up to the current Nairobi month. Twice-a-month rules: one draft per
+ * issue day, created once that day arrives. Drafts wait for review; they are
+ * never auto-issued. The unique index on (ownerId, recurrence.ruleId,
+ * recurrence.periodKey) makes retries and concurrent runs safe.
  */
 export async function generateRecurringInvoices(ownerId: string, today = todayInNairobi()) {
   await db();
@@ -218,13 +244,14 @@ export async function generateRecurringInvoices(ownerId: string, today = todayIn
         (i) => i.recurrence?.periodKey,
       ),
     );
-    for (const period of monthsBetween(rule.startMonth, end)) {
-      if (existing.has(period)) {
+    const occurrences = monthsBetween(rule.startMonth, end).flatMap((period) =>
+      invoiceOccurrences(period, rule.issueDay ?? 1, rule.secondIssueDay ?? null).filter((o) => rule.secondIssueDay == null || o.issueDate <= today),
+    );
+    for (const { key, issueDate, suffix } of occurrences) {
+      if (existing.has(key)) {
         skipped++;
         continue;
       }
-      const [y, m] = period.split("-").map(Number);
-      const issueDate = `${period}-${String(Math.min(rule.issueDay ?? 1, daysInMonth(y, m))).padStart(2, "0")}`;
       try {
         await Invoice.create([
           {
@@ -237,14 +264,14 @@ export async function generateRecurringInvoices(ownerId: string, today = todayIn
             dueDate: addDays(issueDate, rule.dueInDays ?? 14),
             currency: rule.currency,
             lineItems: rule.lineItems.map((l) => ({
-              description: `${l.description} — ${period}`,
+              description: `${l.description} — ${suffix}`,
               quantity: l.quantity,
               unitMinor: l.unitMinor,
               amountMinor: l.amountMinor,
             })),
             totalMinor: sumMinor(rule.lineItems.map((l) => l.amountMinor)),
             paymentInstructions: rule.paymentInstructions,
-            recurrence: { ruleId: rule._id, periodKey: period },
+            recurrence: { ruleId: rule._id, periodKey: key },
           },
         ]);
         created++;

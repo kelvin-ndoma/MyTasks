@@ -3,11 +3,11 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Storage } from "./index";
 
-/** Development driver: files on local disk outside /public, git-ignored. */
+/** Files on local disk outside /public (git-ignored), written with owner-only permissions. */
 export class LocalStorage implements Storage {
   private root: string;
   constructor(dir: string) {
-    this.root = path.resolve(process.cwd(), dir);
+    this.root = path.resolve(/* turbopackIgnore: true */ process.cwd(), dir);
   }
   private file(key: string) {
     if (!/^[a-zA-Z0-9/_-]+$/.test(key) || key.includes("..")) throw new Error("Invalid storage key");
@@ -25,8 +25,5 @@ export class LocalStorage implements Storage {
   }
   async delete(key: string) {
     await rm(this.file(key), { force: true });
-  }
-  async signedUrl() {
-    return null;
   }
 }

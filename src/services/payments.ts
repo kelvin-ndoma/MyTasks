@@ -2,7 +2,7 @@ import "server-only";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { withTransaction } from "@/lib/db";
-import { isDateOnly } from "@/lib/dates";
+import { isDateOnly, yearOf } from "@/lib/dates";
 import { convertMinor, parseMoney, formatMoney } from "@/lib/money";
 import {
   CERTIFICATE_STATUSES,
@@ -14,7 +14,7 @@ import {
 } from "@/models/finance";
 import { Client } from "@/models/work";
 import { AppError, audit, db, isDuplicateKey, pageArgs, parse, toId } from "./base";
-import { deriveInvoiceFigures, fxInput } from "./invoices";
+import { deriveInvoiceFigures, fxInput, nextInvoiceNumber } from "./invoices";
 
 const money = (label: string, required = true) =>
   z.union([z.string(), z.number()]).optional().transform((v, ctx) => {
@@ -64,7 +64,7 @@ async function insertPayment(
   const invoice = await Invoice.findOneAndUpdate(
     { _id: toId(data.invoiceId), ownerId },
     { $inc: { paymentRevision: 1 } }, // serialise concurrent payment writes
-    { new: true, session },
+    { returnDocument: "after", session },
   ).lean();
   if (!invoice) throw new AppError("Invoice not found", "not_found");
   if (invoice.status !== "issued") throw new AppError("Payments can only be recorded against issued invoices");
@@ -160,6 +160,89 @@ export async function recordPayment(ownerId: string, input: unknown) {
       await db();
       const existing = await Payment.findOne({ ownerId, idempotencyKey: data.idempotencyKey }).lean();
       if (existing) return existing;
+    }
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------- Money received first
+
+export const paymentReceivedInput = z.object({
+  clientId: z.string().min(1, "Choose a client"),
+  date: z.string().refine(isDateOnly, "Date received is required"),
+  currency: z.enum(["KES", "USD"]),
+  amount: money("Amount received"),
+  description: z.string().trim().min(1, "Description is required").max(500),
+  method: z.enum(PAYMENT_METHODS),
+  reference: z.string().trim().max(120).optional(),
+  fx: fxInput.optional().nullable(),
+  notes: z.string().max(2000).optional(),
+  idempotencyKey: z.string().max(80).optional().nullable(),
+});
+
+/**
+ * For clients who pay on a schedule without a prior invoice: record the money
+ * that landed and, in the same transaction, the matching invoice (numbered,
+ * issued, fully settled). Nothing is saved unless both succeed. No withholding
+ * or fee: the amount is exactly what reached the account.
+ */
+export async function recordPaymentReceived(ownerId: string, input: unknown) {
+  const d = parse(paymentReceivedInput, input);
+  if (d.amount <= 0) throw new AppError("Amount received must be greater than zero");
+  if (d.currency !== "KES" && !d.fx) throw new AppError(`Enter the exchange rate, rate date and source for this ${d.currency} amount`);
+  await db();
+  const client = await Client.findOne({ _id: toId(d.clientId), ownerId }).lean();
+  if (!client) throw new AppError("Client not found", "not_found");
+  try {
+    return await withTransaction(async (session) => {
+      const number = await nextInvoiceNumber(ownerId, yearOf(d.date), session);
+      const [invoice] = await Invoice.create(
+        [
+          {
+            ownerId,
+            kind: "retainer",
+            status: "issued",
+            number,
+            clientId: client._id,
+            issueDate: d.date,
+            dueDate: d.date,
+            currency: d.currency,
+            lineItems: [{ description: d.description, quantity: "1", unitMinor: d.amount, amountMinor: d.amount }],
+            totalMinor: d.amount,
+            fx: d.currency !== "KES" && d.fx ? { ...d.fx, kesMinor: convertMinor(d.amount, d.fx.rate) } : null,
+            notes: d.notes,
+            issuedAt: new Date(),
+          },
+        ],
+        { session },
+      );
+      await audit(ownerId, "invoice", invoice._id, "issue", { summary: `${number} recorded from payment received`, session });
+      const { payment } = await insertPayment(
+        ownerId,
+        {
+          invoiceId: String(invoice._id),
+          date: d.date,
+          method: d.method,
+          reference: d.reference,
+          cashReceived: d.amount,
+          withholding: 0,
+          fee: 0,
+          feeDeductedFromPayment: false,
+          certificateId: null,
+          fx: d.fx ?? null,
+          notes: d.notes,
+          idempotencyKey: d.idempotencyKey || null,
+        },
+        session,
+      );
+      await audit(ownerId, "payment", payment._id, "create", { after: payment, session });
+      return { invoice: invoice.toObject(), payment };
+    });
+  } catch (err) {
+    if (isDuplicateKey(err) && d.idempotencyKey) {
+      // Same submission twice: the first one won and the second rolled back entirely.
+      const payment = await Payment.findOne({ ownerId, idempotencyKey: d.idempotencyKey }).lean();
+      if (payment) return { invoice: await Invoice.findOne({ _id: payment.invoiceId, ownerId }).lean(), payment };
     }
     throw err;
   }
@@ -278,7 +361,7 @@ export async function setCertificateStatus(ownerId: string, id: string, status: 
   const c = await WithholdingCertificate.findOneAndUpdate(
     { _id: toId(id), ownerId },
     { $set: { status, verifiedAt: status === "verified" ? new Date() : null } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!c) throw new AppError("Certificate not found", "not_found");
   await audit(ownerId, "wht_certificate", c._id, `status.${status}`);

@@ -25,7 +25,9 @@ function build(allowSignUp: boolean) {
       maxPasswordLength: 128,
     },
     session: {
-      expiresIn: 60 * 60 * 24 * 7, // 7 days
+      // "Remember me": persistent cookie for 30 days, renewed daily while in use.
+      // Without it Better Auth sets a browser-session cookie and a 1-day session.
+      expiresIn: 60 * 60 * 24 * 30,
       updateAge: 60 * 60 * 24,
     },
     rateLimit: {

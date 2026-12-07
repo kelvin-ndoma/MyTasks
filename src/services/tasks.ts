@@ -121,7 +121,7 @@ export async function setTaskArchived(ownerId: string, taskId: string, archived:
   const t = await Task.findOneAndUpdate(
     { _id: toId(taskId), ownerId },
     { $set: { archivedAt: archived ? new Date() : null } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!t) throw new AppError("Task not found", "not_found");
   await audit(ownerId, "task", t._id, archived ? "archive" : "unarchive");
@@ -134,7 +134,7 @@ export async function addChecklistItem(ownerId: string, taskId: string, text: st
   const t = await Task.findOneAndUpdate(
     { _id: toId(taskId), ownerId },
     { $push: { checklist: { text: clean, done: false } } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!t) throw new AppError("Task not found", "not_found");
   return t;
@@ -145,7 +145,7 @@ export async function toggleChecklistItem(ownerId: string, taskId: string, itemI
   const t = await Task.findOneAndUpdate(
     { _id: toId(taskId), ownerId, "checklist._id": toId(itemId) },
     { $set: { "checklist.$.done": done } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!t) throw new AppError("Checklist item not found", "not_found");
   return t;
@@ -228,7 +228,7 @@ export async function listMyWork(ownerId: string, f: WorkFilter, opts: { limit?:
 /** Counts used by the dashboard, all in Africa/Nairobi. */
 export async function taskAttentionCounts(ownerId: string, today = todayInNairobi()) {
   await db();
-  const open = { ownerId, archivedAt: null, category: { $ne: "done" } };
+  const open = { ownerId, archivedAt: null, category: { $ne: "done" as const } };
   const [overdue, dueToday, next7, waiting] = await Promise.all([
     Task.find({ ...open, dueDate: { $lt: today, $type: "string" } }).sort({ dueDate: 1 }).limit(20).lean(),
     Task.find({ ...open, dueDate: today }).sort({ position: 1 }).limit(20).lean(),
